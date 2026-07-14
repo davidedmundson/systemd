@@ -710,6 +710,46 @@ EOF
     rm -f "$SCRIPT" "$PAMSERVICE"
 }
 
+testcase_pam_dynamic_user() {
+    local PAMSERVICE TRANSIENTUNIT SCRIPT
+
+    PAMSERVICE="pamserv-dynamic$RANDOM"
+    TRANSIENTUNIT="dynamicpam$RANDOM.service"
+    SCRIPT="/tmp/dynamicpam$RANDOM.sh"
+
+    cat >/etc/pam.d/"$PAMSERVICE" <<EOF
+auth sufficient    pam_unix.so
+auth required      pam_deny.so
+account required   pam_unix.so
+session optional   pam_systemd.so debug
+session required   pam_unix.so
+EOF
+
+    cat >"$SCRIPT" <<'EOF'
+#!/usr/bin/env bash
+set -eux
+
+user="$(id -un)"
+shell="$(getent passwd "$user" | cut -d: -f7)"
+
+test "$shell" != /bin/nologin
+test "$shell" != /sbin/nologin
+test "$shell" != /usr/bin/nologin
+test "$shell" != /usr/sbin/nologin
+EOF
+
+    chmod +x "$SCRIPT"
+
+    systemd-run --wait --pipe \
+        -u "$TRANSIENTUNIT" \
+        -p DynamicUser=yes \
+        -p PAMName="$PAMSERVICE" \
+        -p Type=exec \
+        "$SCRIPT"
+
+    rm -f "$SCRIPT" /etc/pam.d/"$PAMSERVICE"
+}
+
 background_at_return() {
     rm -f /etc/pam.d/"$PAMSERVICE"
     unset PAMSERVICE

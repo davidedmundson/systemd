@@ -11,6 +11,7 @@
 #include "conf-files.h"
 #include "dirent-util.h"
 #include "dlfcn-util.h"
+#include "env-util.h"
 #include "errno-util.h"
 #include "fd-util.h"
 #include "format-util.h"
@@ -491,6 +492,16 @@ static int userdb_connect(
         r = sd_json_variant_set_field_string(&patched_query, "service", service);
         if (r < 0)
                 return log_debug_errno(r, "Unable to set service JSON field: %m");
+
+        const char *dynamic_user_login = secure_getenv("SYSTEMD_NSS_DYNAMIC_USER_LOGIN");
+        if (streq(service, "io.systemd.DynamicUser") &&
+            streq(method, "io.systemd.UserDatabase.GetUserRecord") &&
+            !isempty(dynamic_user_login) &&
+            streq_ptr(sd_json_variant_string(sd_json_variant_by_key(query, "userName")), dynamic_user_login)) {
+                r = sd_json_variant_set_field_boolean(&patched_query, "login", true);
+                if (r < 0)
+                        return log_debug_errno(r, "Unable to set login JSON field: %m");
+        }
 
         if (more)
                 r = sd_varlink_observe(vl, method, patched_query);

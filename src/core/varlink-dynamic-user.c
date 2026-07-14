@@ -19,12 +19,17 @@ typedef struct LookupParameters {
                 gid_t gid;
         };
         const char *service;
+        int login;
 } LookupParameters;
 
-static int build_user_json(const char *user_name, uid_t uid, sd_json_variant **ret) {
+static int build_user_json(const char *user_name, uid_t uid, bool login, sd_json_variant **ret) {
+        const char *shell;
+
         assert(user_name);
         assert(uid_is_valid(uid));
         assert(ret);
+
+        shell = login ? DEFAULT_USER_SHELL : NOLOGIN;
 
         return sd_json_buildo(ret, SD_JSON_BUILD_PAIR("record", SD_JSON_BUILD_OBJECT(
                                        SD_JSON_BUILD_PAIR_STRING("userName", user_name),
@@ -32,8 +37,8 @@ static int build_user_json(const char *user_name, uid_t uid, sd_json_variant **r
                                        SD_JSON_BUILD_PAIR_UNSIGNED("gid", uid),
                                        SD_JSON_BUILD_PAIR("realName", JSON_BUILD_CONST_STRING("Dynamic User")),
                                        SD_JSON_BUILD_PAIR("homeDirectory", JSON_BUILD_CONST_STRING("/")),
-                                       SD_JSON_BUILD_PAIR("shell", JSON_BUILD_CONST_STRING(NOLOGIN)),
-                                       SD_JSON_BUILD_PAIR_BOOLEAN("locked", true),
+                                       SD_JSON_BUILD_PAIR_STRING("shell", shell),
+                                       SD_JSON_BUILD_PAIR_BOOLEAN("locked", !login),
                                        SD_JSON_BUILD_PAIR("service", JSON_BUILD_CONST_STRING("io.systemd.DynamicUser")),
                                        SD_JSON_BUILD_PAIR("disposition", JSON_BUILD_CONST_STRING("dynamic")))));
 }
@@ -55,12 +60,14 @@ int vl_method_get_user_record(sd_varlink *link, sd_json_variant *parameters, sd_
         static const sd_json_dispatch_field dispatch_table[] = {
                 { "uid",      SD_JSON_VARIANT_UNSIGNED, sd_json_dispatch_uid_gid,            offsetof(LookupParameters, uid),       0             },
                 { "userName", SD_JSON_VARIANT_STRING,   json_dispatch_const_user_group_name, offsetof(LookupParameters, user_name), SD_JSON_RELAX },
+                { "login",    SD_JSON_VARIANT_BOOLEAN,  sd_json_dispatch_tristate,           offsetof(LookupParameters, login),     0             },
                 { "service",  SD_JSON_VARIANT_STRING,   sd_json_dispatch_const_string,       offsetof(LookupParameters, service),   0             },
                 {}
         };
 
         LookupParameters p = {
                 .uid = UID_INVALID,
+                .login = -1,
         };
         _cleanup_free_ char *found_name = NULL;
         uid_t found_uid = UID_INVALID, uid;
@@ -102,7 +109,7 @@ int vl_method_get_user_record(sd_varlink *link, sd_json_variant *parameters, sd_
                                 continue;
 
                         _cleanup_(sd_json_variant_unrefp) sd_json_variant *v = NULL;
-                        r = build_user_json(d->name, uid, &v);
+                        r = build_user_json(d->name, uid, p.login > 0, &v);
                         if (r < 0)
                                 return r;
 
@@ -125,7 +132,7 @@ int vl_method_get_user_record(sd_varlink *link, sd_json_variant *parameters, sd_
                 return sd_varlink_error(link, "io.systemd.UserDatabase.ConflictingRecordFound", NULL);
 
         _cleanup_(sd_json_variant_unrefp) sd_json_variant *v = NULL;
-        r = build_user_json(un, uid, &v);
+        r = build_user_json(un, uid, p.login > 0, &v);
         if (r < 0)
                 return r;
 

@@ -1295,6 +1295,7 @@ static int setup_pam(
         sigset_t old_ss;
         int pam_code = PAM_SUCCESS, r;
         bool close_session = false;
+        bool dynamic_user_login = false;
         pid_t parent_pid;
         int flags = 0;
 
@@ -1320,6 +1321,13 @@ static int setup_pam(
 
         if (log_get_max_level() < LOG_DEBUG)
                 flags |= PAM_SILENT;
+
+        if (context->dynamic_user) {
+                if (setenv("SYSTEMD_NSS_DYNAMIC_USER_LOGIN", user, true) < 0)
+                        return -errno;
+
+                dynamic_user_login = true;
+        }
 
         pam_code = sym_pam_start(context->pam_name, user, &conv, &pamh);
         if (pam_code != PAM_SUCCESS) {
@@ -1463,9 +1471,15 @@ static int setup_pam(
         if (!barrier_place_and_sync(&barrier))
                 log_error("PAM initialization failed");
 
+        if (dynamic_user_login)
+                assert_se(unsetenv("SYSTEMD_NSS_DYNAMIC_USER_LOGIN") == 0);
+
         return strv_free_and_replace(*env, e);
 
 fail:
+        if (dynamic_user_login)
+                assert_se(unsetenv("SYSTEMD_NSS_DYNAMIC_USER_LOGIN") == 0);
+
         if (pam_code != PAM_SUCCESS) {
                 pam_syslog_pam_error(pamh, LOG_ERR, pam_code, "PAM failed: @PAMERR@");
                 r = -EPERM;  /* PAM errors do not map to errno */
@@ -2049,6 +2063,12 @@ static int build_environment(
          * PID 1 by disabling use of PID1's NSS interface for looking up dynamic users. */
         if (p->flags & EXEC_NSS_DYNAMIC_BYPASS) {
                 r = strv_extend_with_size(&e, &n, "SYSTEMD_NSS_DYNAMIC_BYPASS=1");
+                if (r < 0)
+                        return r;
+        }
+
+        if (c->dynamic_user && !isempty(c->pam_name) && username) {
+                r = strv_extendf_with_size(&e, &n, "SYSTEMD_NSS_DYNAMIC_USER_LOGIN=%s", username);
                 if (r < 0)
                         return r;
         }
